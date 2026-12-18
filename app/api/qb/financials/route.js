@@ -1,5 +1,6 @@
 import QuickBooks from 'node-quickbooks'
 import { getValidToken } from '../../../lib/qb-token'
+import { requireSession } from '../../../lib/api-guard.js'
 
 const getQBO = (accessToken, realmId) => new QuickBooks(
   process.env.INTUIT_CLIENT_ID,
@@ -22,6 +23,9 @@ const fetchPL = (qbo, year) => new Promise((resolve) => {
 })
 
 export async function GET(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const { searchParams } = new URL(request.url)
   const year = searchParams.get('year') || new Date().getFullYear().toString()
   const subs = [

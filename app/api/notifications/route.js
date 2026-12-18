@@ -1,5 +1,6 @@
 import { supabase } from '../../lib/supabase.js'
 import { sendNotificationEmail } from '../../lib/email.js'
+import { requireCronOrSession, requireSession } from '../../lib/api-guard.js'
 
 const DASHBOARD_URL = 'https://necteraholdings.com'
 
@@ -14,6 +15,14 @@ export async function GET(request) {
   const { searchParams } = new URL(request.url)
   const action = searchParams.get('action')
   const userId = searchParams.get('userId')
+
+  if (action === 'cron') {
+    const denied = requireCronOrSession(request)
+    if (denied) return denied
+  } else {
+    const denied = requireSession(request)
+    if (denied) return denied
+  }
 
   if (action === 'prefs') {
     const { data, error } = await supabase
@@ -33,11 +42,6 @@ export async function GET(request) {
   }
 
   if (action === 'cron') {
-    const secret = searchParams.get('secret')
-    if (secret !== process.env.CRON_SECRET) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })
-    }
-
     const { data: employeeData } = await supabase
       .from('employees')
       .select('data')
@@ -116,6 +120,9 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const body = await request.json()
   const { action } = body
 

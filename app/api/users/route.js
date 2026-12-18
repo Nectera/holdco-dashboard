@@ -1,245 +1,172 @@
-import { createHash, randomBytes } from 'crypto'
-import { supabase } from '../../lib/supabase.js'
+import { requireAdmin } from '../../lib/admin.js'
+import { json, requireSession } from '../../lib/api-guard.js'
 import { sendWelcomeEmail } from '../../lib/email.js'
+import { hashPassword } from '../../lib/password.js'
+import { supabase } from '../../lib/supabase.js'
+import { toPublicUser } from '../../lib/user-auth.js'
 
-const hashPassword = (password) => createHash('sha256').update(password + 'nectera_salt_2026').digest('hex')
+const ROLES = new Set(['admin', 'member', 'developer', 'guest'])
+
+function escapeIlike(value) {
+  return String(value).replace(/[%_\\]/g, (char) => `\\${char}`)
+}
 
 export async function GET(request) {
-  const { searchParams } = new URL(request.url)
-  const action = searchParams.get('action')
+  const action = new URL(request.url).searchParams.get('action')
 
-  if (action === 'login') {
-    const username = searchParams.get('username')
-    const password = searchParams.get('password')
-    const passwordHash = hashPassword(password)
-
-    const { data: users, error } = await supabase
-      .from('users')
-      .select('*')
-      .ilike('username', username)
-      .eq('password_hash', passwordHash)
-
-    if (error) {
-      return new Response(JSON.stringify({ success: false, error: 'Database error' }), { status: 500 })
-    }
-
-    if (users && users.length > 0) {
-      const user = users[0]
-      return new Response(JSON.stringify({ success: true, user: { id: user.id, name: user.name, username: user.username, role: user.role, email: user.email } }), { headers: { 'Content-Type': 'application/json' } })
-    }
-    return new Response(JSON.stringify({ success: false, error: 'Invalid username or password' }), { status: 401 })
+  if (action === 'login' || action === 'reset_password') {
+    return json({ error: 'Credentials must be sent as POST with a JSON body' }, 405)
   }
+
+  const denied = requireSession(request)
+  if (denied) return denied
 
   if (action === 'list') {
-    const { data: users, error } = await supabase
+    const { data, error } = await supabase
       .from('users')
       .select('id, name, username, role, email')
+      .order('name', { ascending: true })
 
-    if (error) {
-      return new Response(JSON.stringify({ error: 'Database error' }), { status: 500 })
-    }
-
-    return new Response(JSON.stringify(users || []), { headers: { 'Content-Type': 'application/json' } })
+    if (error) return json({ error: 'Database error' }, 500)
+    return json((data || []).map(toPublicUser))
   }
 
-  if (action === 'reset_password') {
-    const token = searchParams.get('token')
-    const newPassword = searchParams.get('password')
-
-    const { data: resetTokens, error: selectError } = await supabase
-      .from('password_reset_tokens')
-      .select('user_id, expires_at')
-      .eq('token', token)
-
-    if (selectError || !resetTokens || resetTokens.length === 0) {
-      return new Response(JSON.stringify({ error: 'Invalid or expired reset link' }), { status: 400 })
-    }
-
-    const resetToken = resetTokens[0]
-    const now = new Date()
-    if (new Date(resetToken.expires_at) < now) {
-      return new Response(JSON.stringify({ error: 'Invalid or expired reset link' }), { status: 400 })
-    }
-
-    const newPasswordHash = hashPassword(newPassword)
-    const { error: updateError } = await supabase
-      .from('users')
-      .update({ password_hash: newPasswordHash, updated_at: new Date().toISOString() })
-      .eq('id', resetToken.user_id)
-
-    if (updateError) {
-      return new Response(JSON.stringify({ error: 'Failed to reset password' }), { status: 500 })
-    }
-
-    const { error: deleteError } = await supabase
-      .from('password_reset_tokens')
-      .delete()
-      .eq('token', token)
-
-    if (deleteError) {
-      console.error('Failed to delete reset token:', deleteError)
-    }
-
-    return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
-  }
-
-  return new Response(JSON.stringify({ error: 'Invalid action' }), { status: 400 })
+  return json({ error: 'Invalid action' }, 400)
 }
 
 export async function POST(request) {
-  const body = await request.json()
-  const { action } = body
-
-  if (action === 'forgot_password') {
-    const { email } = body
-
-    const { data: users, error: selectError } = await supabase
-      .from('users')
-      .select('id, name')
-      .eq('email', email)
-
-    if (selectError) {
-      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
-    }
-
-    if (!users || users.length === 0) {
-      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
-    }
-
-    const user = users[0]
-    const token = randomBytes(32).toString('hex')
-    const expiresAt = new Date(Date.now() + 3600 * 1000).toISOString()
-
-    const { error: insertError } = await supabase
-      .from('password_reset_tokens')
-      .insert({ user_id: user.id, token, expires_at: expiresAt })
-
-    if (insertError) {
-      console.error('Failed to create reset token:', insertError)
-      return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
-    }
-
-    const resetUrl = process.env.NEXT_PUBLIC_APP_URL + '/reset-password?token=' + token
-    await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: 'Nectera Dashboard <onboarding@resend.dev>',
-        to: [email],
-        subject: 'Reset your Nectera password',
-        html: `<div style="font-family:sans-serif;max-width:500px;margin:0 auto;padding:24px"><div style="background:#0f0e0d;padding:16px 24px;border-radius:6px 6px 0 0"><h2 style="color:#c9a84c;margin:0">Nectera Holdings</h2></div><div style="background:#fdfaf5;border:1px solid #e0d8cc;border-top:none;padding:24px;border-radius:0 0 6px 6px"><p>Hi ${user.name},</p><p>Click the link below to reset your password. This link expires in 1 hour.</p><a href="${resetUrl}" style="display:inline-block;padding:10px 20px;background:#0f0e0d;color:white;border-radius:4px;text-decoration:none;margin:16px 0">Reset Password</a><p style="color:#8a8070;font-size:0.8rem">If you didn't request this, ignore this email.</p></div></div>`
-      })
-    })
-    return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
+  let body
+  try {
+    body = await request.json()
+  } catch {
+    return json({ error: 'Invalid JSON body' }, 400)
   }
 
-  // Check admin authorization for actions that require it
-  const { adminPassword } = body
-
-  let admin = null
-  if (adminPassword) {
-    const adminPasswordHash = hashPassword(adminPassword)
-    const { data: adminUsers, error: adminError } = await supabase
-      .from('users')
-      .select('*')
-      .eq('role', 'admin')
-      .eq('password_hash', adminPasswordHash)
-
-    if (!adminError && adminUsers && adminUsers.length > 0) {
-      admin = adminUsers[0]
-    }
+  const action = body?.action
+  if (action === 'login' || action === 'forgot_password' || action === 'reset_password') {
+    return json({ error: 'Use the dedicated authentication endpoint' }, 405)
   }
+
+  const adminCheck = await requireAdmin(request)
+  if (adminCheck.response) return adminCheck.response
 
   if (action === 'create') {
-    // Check if any users exist
-    const { data: existingUsers, error: countError } = await supabase
-      .from('users')
-      .select('id')
+    const name = String(body.name || '').trim()
+    const username = String(body.username || '').trim()
+    const email = String(body.email || '').trim()
+    const password = body.password
+    const role = ROLES.has(body.role) ? body.role : 'member'
 
-    if (existingUsers && existingUsers.length > 0 && !admin) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })
+    if (!name || !username || typeof password !== 'string' || password.length < 6 || password.length > 256) {
+      return json({ error: 'Name, username, and a password of at least 6 characters are required' }, 400)
     }
 
-    // Check if username already exists
     const { data: usernameCheck, error: checkError } = await supabase
       .from('users')
       .select('id')
-      .ilike('username', body.username)
+      .ilike('username', escapeIlike(username))
+      .limit(1)
 
-    if (!checkError && usernameCheck && usernameCheck.length > 0) {
-      return new Response(JSON.stringify({ error: 'Username already exists' }), { status: 400 })
+    if (checkError) return json({ error: 'Database error' }, 500)
+    if (usernameCheck && usernameCheck.length > 0) {
+      return json({ error: 'Username already exists' }, 400)
     }
 
-    const newUser = {
-      name: body.name,
-      username: body.username,
-      email: body.email || '',
-      password_hash: hashPassword(body.password),
-      role: body.role || 'member'
-    }
+    const passwordHash = await hashPassword(password)
+    const { error: insertError } = await supabase.from('users').insert({
+      name,
+      username,
+      email,
+      password_hash: passwordHash,
+      role,
+    })
 
-    const { error: insertError } = await supabase
-      .from('users')
-      .insert(newUser)
+    if (insertError) return json({ error: 'Failed to create user' }, 500)
 
-    if (insertError) {
-      return new Response(JSON.stringify({ error: 'Failed to create user' }), { status: 500 })
-    }
-
-    if (body.email) {
+    if (email) {
       try {
-        await sendWelcomeEmail({ name: body.name, username: body.username, password: body.password, email: body.email })
-      } catch (e) {
-        console.error('email failed', e)
+        await sendWelcomeEmail({ name, username, email })
+      } catch (err) {
+        console.error('Welcome email failed:', err?.message || err)
       }
     }
 
-    return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
-  }
-
-  if (!admin) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })
+    return json({ success: true })
   }
 
   if (action === 'update') {
-    const { error: updateError } = await supabase
-      .from('users')
-      .update({ name: body.name, email: body.email, role: body.role, updated_at: new Date().toISOString() })
-      .eq('id', body.userId)
+    const role = ROLES.has(body.role) ? body.role : 'member'
+    const name = String(body.name || '').trim()
+    const email = String(body.email || '').trim()
+    if (!body.userId || !name) return json({ error: 'Name is required' }, 400)
 
-    if (updateError) {
-      return new Response(JSON.stringify({ error: 'Failed to update user' }), { status: 500 })
+    if (role !== 'admin') {
+      const { data: target, error: targetError } = await supabase
+        .from('users')
+        .select('id, role')
+        .eq('id', body.userId)
+        .maybeSingle()
+      if (targetError) return json({ error: 'Database error' }, 500)
+      if (target?.role === 'admin') {
+        const { count, error: countError } = await supabase
+          .from('users')
+          .select('id', { count: 'exact', head: true })
+          .eq('role', 'admin')
+        if (countError) return json({ error: 'Database error' }, 500)
+        if ((count || 0) <= 1) return json({ error: 'Cannot remove the last admin' }, 400)
+      }
     }
 
-    return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({ name, email, role, updated_at: new Date().toISOString() })
+      .eq('id', body.userId)
+
+    if (updateError) return json({ error: 'Failed to update user' }, 500)
+    return json({ success: true })
   }
 
   if (action === 'reset_password_admin') {
-    const newPasswordHash = hashPassword(body.newPassword)
+    const password = body.newPassword
+    if (!body.userId || typeof password !== 'string' || password.length < 6 || password.length > 256) {
+      return json({ error: 'A new password of at least 6 characters is required' }, 400)
+    }
+    const passwordHash = await hashPassword(password)
     const { error: updateError } = await supabase
       .from('users')
-      .update({ password_hash: newPasswordHash, updated_at: new Date().toISOString() })
+      .update({ password_hash: passwordHash, updated_at: new Date().toISOString() })
       .eq('id', body.userId)
-
-    if (updateError) {
-      return new Response(JSON.stringify({ error: 'Failed to reset password' }), { status: 500 })
-    }
-
-    return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
+    if (updateError) return json({ error: 'Failed to reset password' }, 500)
+    return json({ success: true })
   }
 
   if (action === 'delete') {
-    const { error: deleteError } = await supabase
-      .from('users')
-      .delete()
-      .eq('id', body.userId)
-
-    if (deleteError) {
-      return new Response(JSON.stringify({ error: 'Failed to delete user' }), { status: 500 })
+    if (!body.userId) return json({ error: 'User is required' }, 400)
+    if (Number(body.userId) === Number(adminCheck.admin.id)) {
+      return json({ error: 'You cannot delete your own account' }, 400)
     }
 
-    return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } })
+    const { data: target, error: targetError } = await supabase
+      .from('users')
+      .select('id, role')
+      .eq('id', body.userId)
+      .maybeSingle()
+    if (targetError) return json({ error: 'Database error' }, 500)
+    if (!target) return json({ error: 'User not found' }, 404)
+
+    if (target.role === 'admin') {
+      const { count, error: countError } = await supabase
+        .from('users')
+        .select('id', { count: 'exact', head: true })
+        .eq('role', 'admin')
+      if (countError) return json({ error: 'Database error' }, 500)
+      if ((count || 0) <= 1) return json({ error: 'Cannot delete the last admin' }, 400)
+    }
+
+    const { error: deleteError } = await supabase.from('users').delete().eq('id', body.userId)
+    if (deleteError) return json({ error: 'Failed to delete user' }, 500)
+    return json({ success: true })
   }
 
-  return new Response(JSON.stringify({ error: 'Invalid action' }), { status: 400 })
+  return json({ error: 'Invalid action' }, 400)
 }

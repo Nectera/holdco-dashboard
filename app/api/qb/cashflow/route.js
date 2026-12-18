@@ -1,4 +1,5 @@
 import { getValidToken } from '../../../lib/qb-token'
+import { requireSession } from '../../../lib/api-guard.js'
 
 const companyNames = {
   xtract: 'Xtract Environmental Services',
@@ -41,6 +42,9 @@ const extractRows = (report) => {
 }
 
 export async function GET(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const searchParams = new URL(request.url).searchParams
   const company = searchParams.get('company')
   const year = searchParams.get('year') || new Date().getFullYear()

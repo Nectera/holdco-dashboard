@@ -1,6 +1,10 @@
 import { supabase } from '../../lib/supabase.js'
+import { requireSession } from '../../lib/api-guard.js'
 
-export async function GET() {
+export async function GET(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const { data, error } = await supabase
     .from('light_tasks')
     .select('*')
@@ -15,6 +19,9 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const { tasks } = await request.json()
 
   const { error: deleteError } = await supabase

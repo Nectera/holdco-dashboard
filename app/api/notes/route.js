@@ -1,6 +1,10 @@
 import { supabase } from '../../lib/supabase.js'
+import { requireSession } from '../../lib/api-guard.js'
 
 export async function GET(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const { searchParams } = new URL(request.url)
   const company = searchParams.get('company')
 
@@ -38,6 +42,9 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const { company, notes } = await request.json()
 
   const { error } = await supabase

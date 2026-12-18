@@ -1,5 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { supabase } from '../../lib/supabase'
+import { requireSession } from '../../lib/api-guard.js'
+import { internalAuthHeaders } from '../../lib/session.js'
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
@@ -7,7 +9,7 @@ const fetchQBData = async (endpoint, params) => {
   const base = process.env.NEXTAUTH_URL || 'https://nexus-orcin-psi.vercel.app'
   const url = `${base}/api/qb/${endpoint}?${params}`
   try {
-    const res = await fetch(url)
+    const res = await fetch(url, { headers: internalAuthHeaders() })
     return await res.json()
   } catch (err) {
     return { error: err.message }
@@ -195,6 +197,9 @@ const buildFinancialContext = async (basicContext, year) => {
 }
 
 export async function POST(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const body = await request.json()
   const { messages, context, userId } = body
 

@@ -1,6 +1,10 @@
 import { supabase } from '../../lib/supabase.js'
+import { requireSession } from '../../lib/api-guard.js'
 
-export async function GET() {
+export async function GET(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const { data, error } = await supabase
     .from('calendar_events')
     .select('*')
@@ -15,6 +19,9 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const body = await request.json()
 
   if (body.action === 'create') {
