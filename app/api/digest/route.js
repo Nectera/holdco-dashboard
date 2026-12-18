@@ -1,6 +1,8 @@
 import { supabase } from '../../lib/supabase'
 import nodemailer from 'nodemailer'
 import Anthropic from '@anthropic-ai/sdk'
+import { requireCronOrSession } from '../../lib/api-guard.js'
+import { internalAuthHeaders } from '../../lib/session.js'
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
@@ -12,17 +14,14 @@ const transporter = nodemailer.createTransport({
 const fetchData = async (endpoint) => {
   const base = process.env.NEXTAUTH_URL || 'https://nexus-orcin-psi.vercel.app'
   try {
-    const res = await fetch(base + '/api/qb/' + endpoint)
+    const res = await fetch(base + '/api/qb/' + endpoint, { headers: internalAuthHeaders() })
     return await res.json()
   } catch (e) { return null }
 }
 
 export async function GET(request) {
-  const { searchParams } = new URL(request.url)
-  const secret = searchParams.get('secret')
-  if (secret !== process.env.CRON_SECRET) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })
-  }
+  const denied = requireCronOrSession(request)
+  if (denied) return denied
 
   try {
     const year = new Date().getFullYear()

@@ -14,7 +14,11 @@ function ResetPasswordForm() {
     if (!password || password !== confirm) { setError('Passwords do not match'); return }
     if (password.length < 6) { setError('Password must be at least 6 characters'); return }
     setStatus('loading')
-    const res = await fetch('/api/users?action=reset_password&token=' + token + '&password=' + encodeURIComponent(password))
+    const res = await fetch('/api/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, password }),
+    })
     const data = await res.json()
     if (data.success) {
       setStatus('success')

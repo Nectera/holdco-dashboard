@@ -1,6 +1,10 @@
 import { supabase } from '../../../lib/supabase'
+import { requireSession } from '../../../lib/api-guard.js'
 
 export async function POST(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   try {
     const { id, companyKey, rowIndex } = await request.json()
 

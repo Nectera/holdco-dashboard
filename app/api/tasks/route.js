@@ -1,6 +1,10 @@
 import { supabase } from '../../lib/supabase'
+import { requireSession } from '../../lib/api-guard.js'
 
 export async function GET(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   const { searchParams } = new URL(request.url)
   const company = searchParams.get('company') || 'all'
 

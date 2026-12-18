@@ -236,7 +236,8 @@ export default function Home() {
   }
 
   const [authed, setAuthed] = useState(false)
-  const [currentUser, setCurrentUser] = useState(() => { try { return JSON.parse(localStorage.getItem('currentUser') || 'null') } catch { return null } })
+  const [sessionChecked, setSessionChecked] = useState(false)
+  const [currentUser, setCurrentUser] = useState(null)
   const [loginUsername, setLoginUsername] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
   const [loginError, setLoginError] = useState('')
@@ -244,8 +245,6 @@ export default function Home() {
   const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [forgotEmail, setForgotEmail] = useState('')
   const [forgotStatus, setForgotStatus] = useState('')
-  const [passwordInput, setPasswordInput] = useState('')
-  const [passwordError, setPasswordError] = useState(false)
   const isMobile = useIsMobile()
   const [page, setPage] = useState('home')
   const [data, setData] = useState([])
@@ -371,14 +370,55 @@ export default function Home() {
   const [drilldownCashflow, setDrilldownCashflow] = useState(null)
   const [loadingDrilldown, setLoadingDrilldown] = useState(false)
 
-  const handleLogin = () => {
-    if (passwordInput === 'Nectera2026!') {
-      setAuthed(true)
-      setPasswordError(false)
-    } else {
-      setPasswordError(true)
+  useEffect(() => {
+    const original = window.fetch.bind(window)
+    window.fetch = async (...args) => {
+      const res = await original(...args)
+      try {
+        const input = args[0]
+        const raw = typeof input === 'string' ? input : (input?.url || '')
+        const path = raw.startsWith('http') ? new URL(raw).pathname : raw.split('?')[0]
+        const publicPaths = ['/api/login', '/api/logout', '/api/auth/forgot-password', '/api/auth/reset-password']
+        if (res.status === 401 && path.startsWith('/api/') && !publicPaths.includes(path)) {
+          setAuthed(false)
+          setCurrentUser(null)
+          setSessionChecked(true)
+          try { localStorage.removeItem('currentUser') } catch {}
+        }
+      } catch {}
+      return res
     }
-  }
+    return () => { window.fetch = original }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/session', { credentials: 'same-origin' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('unauthorized')
+        return res.json()
+      })
+      .then((data) => {
+        if (cancelled) return
+        if (data?.user) {
+          setCurrentUser(data.user)
+          setAuthed(true)
+        } else {
+          setCurrentUser(null)
+          setAuthed(false)
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        setCurrentUser(null)
+        setAuthed(false)
+        try { localStorage.removeItem('currentUser') } catch {}
+      })
+      .finally(() => {
+        if (!cancelled) setSessionChecked(true)
+      })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -392,7 +432,7 @@ export default function Home() {
     fetch('/api/team').then(r => r.json()).then(data => setEmployees(data)).catch(() => {})
     fetch('/api/lighttasks').then(r => r.json()).then(data => setLightTasks(data)).catch(() => {})
     fetch('/api/calendar').then(r => r.json()).then(d => setCalendarEvents(Array.isArray(d) ? d : d.events || [])).catch(() => {})
-    fetch('/api/users?action=list').then(r => r.json()).then(data => setUserList(data)).catch(() => {})
+    fetch('/api/users?action=list').then(r => r.ok ? r.json() : []).then(data => setUserList(Array.isArray(data) ? data : [])).catch(() => {})
     if (currentUser) {
       fetch('/api/messages?action=conversations&userId=' + currentUser.id).then(r => r.json()).then(setConversations).catch(() => {})
       fetch('/api/notifications?action=prefs&userId=' + currentUser.id).then(r => r.json()).then(setNotifPrefs).catch(() => {})
@@ -1361,12 +1401,17 @@ export default function Home() {
     setLoginLoading(true)
     setLoginError('')
     try {
-      const res = await fetch('/api/users?action=login&username=' + encodeURIComponent(loginUsername) + '&password=' + encodeURIComponent(loginPassword))
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: loginUsername, password: loginPassword }),
+      })
       const data = await res.json()
-      if (data.success) {
+      if (res.ok && data.success && data.user) {
         setCurrentUser(data.user)
         setAuthed(true)
-        try { localStorage.setItem('currentUser', JSON.stringify(data.user)) } catch {}
+        setLoginPassword('')
       } else {
         setLoginError(data.error || 'Invalid credentials')
       }
@@ -1376,10 +1421,22 @@ export default function Home() {
     setLoginLoading(false)
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' })
+    } catch {}
     setCurrentUser(null)
     setAuthed(false)
+    setLoginPassword('')
     try { localStorage.removeItem('currentUser') } catch {}
+  }
+
+  if (!sessionChecked) {
+    return (
+      <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#0f0e0d', fontFamily: "'DM Sans', sans-serif" }}>
+        <div style={{ color: '#c9a84c', fontFamily: "'DM Serif Display', serif", fontSize: '1.4rem' }}>Nectera</div>
+      </div>
+    )
   }
 
   if (!authed) {
@@ -1405,7 +1462,7 @@ export default function Home() {
                   <input value={forgotEmail} onChange={e => setForgotEmail(e.target.value)} placeholder="your@email.com" style={{ width: '100%', padding: '0.4rem 0.6rem', borderRadius: '4px', border: theme === 'dark' ? '1px solid #333' : '1px solid #e0d8cc', fontSize: '0.82rem', marginBottom: '0.5rem', boxSizing: 'border-box', outline: 'none' }} />
                   {forgotStatus && <p style={{ fontSize: '0.75rem', color: '#4a6741', margin: '0 0 0.5rem 0' }}>{forgotStatus}</p>}
                   <button onClick={async () => {
-                    const res = await fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'forgot_password', email: forgotEmail }) })
+                    const res = await fetch('/api/auth/forgot-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: forgotEmail }) })
                     setForgotStatus('If that email exists, a reset link has been sent!')
                     setForgotEmail('')
                   }} style={{ width: '100%', padding: '0.4rem', borderRadius: '8px', border: 'none', background: '#0f0e0d', color: 'white', cursor: 'pointer', transition: 'transform 0.15s, opacity 0.15s', fontSize: '0.78rem' }}>Send Reset Link</button>
@@ -4228,13 +4285,14 @@ export default function Home() {
                     setUserMgmtError('')
                     setUserMgmtSuccess('')
                     if (!newUserForm.name || !newUserForm.username || !newUserForm.password) { setUserMgmtError('All fields required'); return }
-                    const res = await fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'create', ...newUserForm, adminPassword: 'Nectera2026!' }) })
+                    const res = await fetch('/api/users', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'create', ...newUserForm }) })
                     const data = await res.json()
                     if (data.success) {
                       setUserMgmtSuccess('User created!')
                       setNewUserForm({ name: '', username: '', password: '', email: '', role: 'member' })
                       const r2 = await fetch('/api/users?action=list')
-                      setUserList(await r2.json())
+                      const listed = r2.ok ? await r2.json() : []
+                      setUserList(Array.isArray(listed) ? listed : [])
                     } else {
                       setUserMgmtError(data.error || 'Failed')
                     }
@@ -4245,7 +4303,7 @@ export default function Home() {
               <div style={{ background: theme === 'dark' ? '#1e1e1e' : 'white', border: 'none', borderRadius: '12px', boxShadow: '0 2px 12px rgba(0,0,0,0.06)', padding: '1.25rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                   <h2 style={{ fontSize: '0.95rem', margin: 0 }}>User Accounts</h2>
-                  <button onClick={async () => { const r = await fetch('/api/users?action=list'); setUserList(await r.json()) }} style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem', borderRadius: '4px', border: '1px solid #e0d8cc', background: theme === 'dark' ? '#1e1e1e' : 'white', cursor: 'pointer' }}>Refresh</button>
+                  <button onClick={async () => { const r = await fetch('/api/users?action=list'); const listed = r.ok ? await r.json() : []; setUserList(Array.isArray(listed) ? listed : []) }} style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem', borderRadius: '4px', border: '1px solid #e0d8cc', background: theme === 'dark' ? '#1e1e1e' : 'white', cursor: 'pointer' }}>Refresh</button>
                 </div>
                 {userList.length === 0 && <p style={{ color: '#8a8070', fontSize: '0.8rem' }}>Click Refresh to load users</p>}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -4262,9 +4320,10 @@ export default function Home() {
                         {u.id !== currentUser?.id && (
                           <button onClick={async () => {
                             if (!confirm('Delete ' + u.name + '?')) return
-                            await fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', userId: u.id, adminPassword: 'Nectera2026!' }) })
+                            await fetch('/api/users', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', userId: u.id }) })
                             const r = await fetch('/api/users?action=list')
-                            setUserList(await r.json())
+                            const listed = r.ok ? await r.json() : []
+                            setUserList(Array.isArray(listed) ? listed : [])
                           }} style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid #fde8e8', background: '#fde8e8', fontSize: '0.7rem', cursor: 'pointer', color: '#b85c38' }}>Remove</button>
                         )}
                       </div>
@@ -4302,9 +4361,10 @@ export default function Home() {
                   </select>
                 </div>
                 <button onClick={async () => {
-                  await fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'update', userId: editingUser.id, ...editUserForm, adminPassword: 'Nectera2026!' }) })
+                  await fetch('/api/users', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'update', userId: editingUser.id, ...editUserForm }) })
                   const r = await fetch('/api/users?action=list')
-                  setUserList(await r.json())
+                  const listed = r.ok ? await r.json() : []
+                  setUserList(Array.isArray(listed) ? listed : [])
                   setEditingUser(null)
                 }} style={{ padding: '0.6rem', borderRadius: '8px', border: 'none', background: '#0f0e0d', color: 'white', cursor: 'pointer', fontWeight: '500' }}>Save Changes</button>
               </div>
@@ -4323,7 +4383,7 @@ export default function Home() {
               <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="New password" style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: '8px', border: theme === 'dark' ? '1px solid #333' : '1px solid #e0d8cc', fontSize: '0.9rem', boxSizing: 'border-box', marginBottom: '0.75rem' }} />
               <button onClick={async () => {
                 if (!newPassword) return
-                await fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reset_password_admin', userId: resetPasswordUser.id, newPassword, adminPassword: 'Nectera2026!' }) })
+                await fetch('/api/users', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reset_password_admin', userId: resetPasswordUser.id, newPassword }) })
                 setResetPasswordUser(null)
                 setNewPassword('')
               }} style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: 'none', background: '#0f0e0d', color: 'white', cursor: 'pointer', fontWeight: '500' }}>Reset Password</button>

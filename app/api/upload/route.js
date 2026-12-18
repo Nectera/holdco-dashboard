@@ -1,6 +1,10 @@
 import { put, del } from '@vercel/blob'
+import { requireSession } from '../../lib/api-guard.js'
 
 export async function POST(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   try {
     const formData = await request.formData()
     const file = formData.get('file')
@@ -26,6 +30,9 @@ export async function POST(request) {
 }
 
 export async function DELETE(request) {
+  const denied = requireSession(request)
+  if (denied) return denied
+
   try {
     const { url } = await request.json()
     await del(url, { token: process.env.BLOB_READ_WRITE_TOKEN })

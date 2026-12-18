@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer'
+import { escapeHtml } from './html.js'
 
 const transporter = nodemailer.createTransport({
   service: 'gmail',
@@ -8,8 +9,10 @@ const transporter = nodemailer.createTransport({
   },
 })
 
-export async function sendWelcomeEmail({ name, username, password, email }) {
+export async function sendWelcomeEmail({ name, username, email }) {
   const loginUrl = 'https://necteraholdings.com'
+  const safeName = escapeHtml(name)
+  const safeUsername = escapeHtml(username)
 
   const html = `
     <html>
@@ -22,20 +25,16 @@ export async function sendWelcomeEmail({ name, username, password, email }) {
               <span style="color:#f4f0e8;font-size:18px;margin-left:10px;">Nectera Holdings</span>
             </td></tr>
             <tr><td style="padding:36px;">
-              <p style="margin:0 0 8px;font-size:22px;color:#0f0e0d;">Welcome, ${name}!</p>
-              <p style="margin:0 0 24px;font-size:14px;color:#8a8070;">Your account has been created. Here are your login details:</p>
+              <p style="margin:0 0 8px;font-size:22px;color:#0f0e0d;">Welcome, ${safeName}!</p>
+              <p style="margin:0 0 24px;font-size:14px;color:#8a8070;">Your account has been created. Sign in with the username below and the password your administrator set. If you need a new password, use Forgot password on the sign-in page.</p>
               <table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:10px;margin-bottom:24px;">
-                <tr><td style="padding:20px 24px;border-bottom:1px solid #f0ece4;">
-                  <p style="margin:0 0 4px;font-size:11px;color:#a09880;text-transform:uppercase;">Username</p>
-                  <p style="margin:0;font-size:16px;color:#0f0e0d;font-weight:500;">${username}</p>
-                </td></tr>
                 <tr><td style="padding:20px 24px;">
-                  <p style="margin:0 0 4px;font-size:11px;color:#a09880;text-transform:uppercase;">Temporary Password</p>
-                  <p style="margin:0;font-size:16px;color:#0f0e0d;font-family:monospace;">${password}</p>
+                  <p style="margin:0 0 4px;font-size:11px;color:#a09880;text-transform:uppercase;">Username</p>
+                  <p style="margin:0;font-size:16px;color:#0f0e0d;font-weight:500;">${safeUsername}</p>
                 </td></tr>
               </table>
               <a href="${loginUrl}" style="display:block;background:#0f0e0d;color:#f4f0e8;text-align:center;padding:14px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:500;margin-bottom:24px;">Sign In to Nectera Holdings</a>
-              <p style="margin:0;font-size:12px;color:#a09880;">Please change your password after your first login.</p>
+              <p style="margin:0;font-size:12px;color:#a09880;">Your password is not included in this email.</p>
             </td></tr>
             <tr><td style="padding:20px 36px;border-top:1px solid #e8e2d9;text-align:center;">
               <p style="margin:0;font-size:11px;color:#c0b8ac;">Nectera Holdings - necteraholdings.com</p>
